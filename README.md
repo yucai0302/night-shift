@@ -125,10 +125,3 @@ night-shift/
 | 夜间失败 | fail-fast：停下来写报告，绝不瞎试烧 token |
 | 产出方式 | 全部走分支，绝不直接落主干，合并发生在白天人工 review 后 |
 
-## TODO
-
-- [x] spec-grill 命名与规范（魔改自 grill-me）：双模式 + DoR 打分输出任务卡
-- [x] 夜间自动触发器：night_trigger.py + 配置文件，支持 --install 注册 OS 定时
-- [ ] night-runner 调度脚本化（扫描 queue → 分组 → 起 worktree）
-- [ ] 晨间报告模板与真实样例
-- [ ] 首个真实任务全流程验证（建议从 lint 修复类任务起步）
