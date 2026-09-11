@@ -1,4 +1,136 @@
-# night-shift — 昼夜分工的 AI 执行协议
+# night-shift — Day/Night Division of Labor Protocol for AI Coding Agents
+
+**English** | [中文](#中文)
+
+**Humans make the calls by day; agents do the grinding by night.** Shift your AI token spend from "chatty prompting during expensive working hours" to "bulk execution on idle overnight compute":
+
+- **Daytime (expensive hours)** — humans make judgment calls: requirement clarification (spec-grill), design review, sign-off
+- **Night (idle compute)** — machines execute: only signed task cards run, in parallel, under a written protocol
+- **Next morning** — humans read one morning report, review per-task branches, and accept or reject
+
+## Acknowledgments
+
+The daytime requirement-clarification component **spec-grill is adapted from the community open-source grill-me skill** — thanks to the original author. The original idea: "make the AI question you until the plan is bulletproof." Our modifications:
+
+1. **Dual-mode routing**: requirements doc available → red-team stress-test mode; one-line request only → guided questioning mode
+2. **Hard-bound output**: clarification doesn't end at "we talked it through" — it ends at a machine-checkable task card with a DoR (Definition of Ready) score ≥ 80
+3. **Pipeline-oriented**: task cards feed straight into the night-runner overnight executor — clarification quality = overnight success rate
+
+See `SPEC_GRILL.md` for details.
+
+## Core Design
+
+```mermaid
+flowchart LR
+    subgraph Day["Day · Human time (expensive hours)"]
+        A["spec-grill clarification<br/>(questioning / red-team modes)"] --> B["Design + review sign-off"]
+        B --> C["Task card into queue/<br/>DoR ≥ 80 admission gate"]
+    end
+    subgraph Night["Night · Idle compute"]
+        C --> D["night-runner scheduler<br/>conflict_scope grouping"]
+        D --> E["Parallel execution<br/>worktree isolation"]
+        E --> F["Quality gates<br/>fail-fast"]
+        F --> G["Branches + morning report"]
+    end
+    subgraph Morning["Next day · Human acceptance"]
+        G --> H["Review<br/>merge / reject / re-clarify"]
+        H -.->|"reject"| A
+    end
+```
+
+- **Markdown folders are the single source of truth**, bound to no specific agent — Cursor / Codex / Claude Code / VSCode extensions are all thin-shell adapters that merely read the constraint layer
+- 90% of overnight failures trace back to poorly packaged requirements, so the gate sits in the daytime (DoR scoring), not at night
+- Parallel conflicts are **statically predicted before nightfall** (each task card declares a `conflict_scope`; overlapping scopes serialize, disjoint scopes parallelize) — never discovered at merge time
+
+## Directory Structure
+
+```
+night-shift/
+├── FLOW.md              # End-to-end flow: artifacts of each step and where they live
+├── TRIGGER.md           # Overnight auto-trigger: schedule registration & parameters
+├── night-shift.config.json  # Trigger config: on/off / time window / parallelism / agent command
+├── tools/
+│   └── night_trigger.py # Cross-platform trigger (--check / --run / --install)
+├── CONTRACT.md          # [Protocol] Overnight execution contract: signed cards only, no improv, fail-fast
+├── GUARDRAILS.md        # [Protocol] Safety boundaries: no prod / secrets / external side effects
+├── BUDGET.md            # [Protocol] Budget: token / duration / retry caps and overflow handling
+├── SCHEDULING.md        # [Protocol] Scheduling: conflict_scope static grouping algorithm
+├── PLAYBOOK.md          # [Protocol] Standard plays for 6 overnight-capable task types
+├── SPEC_GRILL.md        # [Protocol] Daytime requirement clarification spec (spec-grill)
+├── templates/
+│   └── TASK_CARD.md     # Task card template (with DoR scoring sheet)
+├── adapters/            # Thin-shell adapters per agent (see installation below)
+├── queue/               # [Data] Signed task cards awaiting overnight execution
+├── doing/  done/  failed/   # [Data] Task cards in each execution state
+└── reports/             # [Data] Morning reports (the only thing humans read in the morning)
+```
+
+## Is This Folder a Skill? How Do Agents Actually "Execute" It?
+
+**No.** `night-shift/` is the "protocol + data" layer — a set of markdown rule files and task cards. It is not auto-loaded by any AI by itself. What actually gets loaded are the **thin shells in adapters/**, and the mechanism differs per tool:
+
+| Tool | Loading mechanism | Why it's guaranteed to be loaded |
+|---|---|---|
+| Claude Code / WorkBuddy | `SKILL.md` auto-loads when its description matches user intent | After installing the skill, saying "clarify this requirement" hits spec-grill, "run the night queue" hits night-runner; the SKILL.md's first instruction is "read the constraint files under night-shift/ first" |
+| Codex | Repo-root `AGENTS.md` injected into every session | Rules are always present; they state which md to read in which scenario |
+| Cursor | `.mdc` rule with `alwaysApply: true` | In context on every conversation |
+| Trae | `.trae/rules/` project rule, apply mode "Always Apply" | Same as above |
+| VSCode Copilot | `copilot-instructions.md` auto-injected | Same as above |
+
+So the architecture is three layers:
+
+```
+Trigger layer    adapters/ (skill / AGENTS.md / .mdc / copilot-instructions)
+                 ↓ First line of every adapter: "read the night-shift/ constraint layer first"
+Protocol layer   night-shift/*.md (CONTRACT / GUARDRAILS / SCHEDULING / SPEC_GRILL...)
+                 ↓ constrains
+Data layer       queue/ doing/ done/ failed/ reports/ (task card & report lifecycle)
+```
+
+Two corollaries:
+
+1. **Rule changes only touch protocol-layer md** — the adapters never change. This is the key to long-term maintainability for multi-IDE teams
+2. **"Automatic night triggering" is not the IDE's job** — IDE scheduling capabilities are inconsistent (WorkBuddy/Codex cloud tasks have it; CC/Cursor local don't). So this package ships an IDE-agnostic trigger: `tools/night_trigger.py` + `night-shift.config.json`. One command `--install` registers an OS-level daily schedule; start time / on-off / parallelism / agent command are all in the config. See `TRIGGER.md`
+
+## Getting Started (3 Steps)
+
+> No "import" needed — everything is plain markdown. Copy files into place and it just works.
+
+### Step 1: Put the `night-shift/` folder into your repo root and commit it
+
+The constraint layer and task cards need version control (card sign-offs, state transitions, and reports all deserve git history). If multiple repos share one constraint set, keep a single copy in a shared location and point the adapter paths to it.
+
+### Step 2: Copy one adapter for your agent
+
+| Your tool | Which file | Where to put it |
+|---|---|---|
+| Claude Code | `adapters/SKILL.md` (overnight execution)<br/>`adapters/spec-grill-SKILL.md` (daytime clarification) | `~/.claude/skills/night-runner/SKILL.md`<br/>`~/.claude/skills/spec-grill/SKILL.md`<br/>(or project-level `.claude/skills/` with same names) |
+| Codex | `adapters/AGENTS.md` | Merge content into repo-root `AGENTS.md` |
+| Cursor | `adapters/cursor-night-shift.mdc` | Into `.cursor/rules/` |
+| Trae | `adapters/trae-night-shift.md` | Into `.trae/rules/` (or paste as a project rule in settings, apply mode "Always Apply") |
+| VSCode Copilot | `adapters/copilot-instructions.md` | Into `.github/copilot-instructions.md` |
+| Other agents | Copy any one of the above | That agent's global rules/instructions location |
+
+Adapter content is tiny — they just tell the agent: "read the constraint files under `night-shift/` before executing." **All rule changes go to the constraint-layer md; adapters are never touched.**
+
+### Step 3: Run the flow
+
+1. **Daytime**: tell your agent "clarify this requirement with spec-grill" — with a doc it runs red-team mode, without one it runs questioning mode; once the technical plan is settled it generates a task card, you sign off (`status: approved`) and drop it into `queue/`
+2. **Night**: trigger night-runner (manually say "run the night queue", or register cron/scheduled task); it schedules, executes in parallel, and writes reports
+3. **Next morning**: read the `reports/` morning report → review each task's branch diff → merge / reject (rejected tasks go back through clarification)
+
+## Design Decisions at a Glance
+
+| Decision | Conclusion |
+|---|---|
+| Task admission | V1 only admits machine-verifiable tasks (add tests / fix lint / dependency upgrades / docs); open-ended feature work gets split smaller first |
+| Parallel conflicts | conflict_scope static grouping: overlap → serial, disjoint → parallel |
+| Overnight failure | fail-fast: stop and write a report, never burn tokens on guesswork |
+| Output | Everything lands on branches, never directly on main; merges happen after human review in the daytime |
+
+---
+
+## 中文
 
 **白天人做判断，夜间机器做执行。** 把企业 token 消费从"工作时间 prompt 陪聊"转移到"夜间闲时算力批量执行"：
 
@@ -6,7 +138,7 @@
 - **夜间（闲时算力）**：机器做执行 —— 只跑已签字任务卡，多任务并行，受约束层管控
 - **次日早晨**：人只看晨间报告 + 各任务分支，做 review 验收
 
-## 致谢
+### 致谢
 
 本项目的白昼需求澄清组件 **spec-grill 魔改自社区开源的 grill-me skill**，感谢原作者。原作思路是"让 AI 反问你直到方案无懈可击"；我们的改造点：
 
@@ -16,7 +148,7 @@
 
 详见 `SPEC_GRILL.md`。
 
-## 核心设计
+### 核心设计
 
 ```mermaid
 flowchart LR
@@ -40,7 +172,7 @@ flowchart LR
 - 夜间失败的根因 90% 是需求没封装好，所以闸门在白天（DoR 评分），不在夜间
 - 并行冲突在**入夜前静态预测**（任务卡声明 conflict_scope，重叠的串行、不重叠的并行），不在合并时才发现
 
-## 目录结构
+### 目录结构
 
 ```
 night-shift/
@@ -63,7 +195,7 @@ night-shift/
 └── reports/             # 【数据层】存晨间报告（人类早晨唯一要看的东西）
 ```
 
-## 这个文件夹是 skill 吗？AI 怎么"执行到"它？
+### 这个文件夹是 skill 吗？AI 怎么"执行到"它？
 
 **不是。** `night-shift/` 是「协议 + 数据」层——一堆 markdown 规则文件和任务卡，它自己不会被任何 AI 自动加载。真正被 AI 执行到的是 **adapters/ 里的薄壳**，机制因工具而异：
 
@@ -86,18 +218,19 @@ night-shift/
 ```
 
 两个推论：
+
 1. **改规则只改协议层 md**，四个适配器永远不用动——这是多 IDE 团队能长期维护的关键
 2. **"夜间自动触发"不归 IDE 管**——各 IDE 定时能力不齐（WorkBuddy/Codex 云任务有，CC/Cursor 本地没有）。所以本包自带与 IDE 无关的触发器：`tools/night_trigger.py` + `night-shift.config.json`，一条命令 `--install` 注册 OS 每日定时，开始时间/开关/并行度/agent 命令全在配置里改，详见 `TRIGGER.md`
 
-## 拿到压缩包怎么用（三步）
+### 拿到压缩包怎么用（三步）
 
 > 不需要"导入"，全部是纯 markdown 文件，拷到对应位置即可生效。
 
-### 第 1 步：把 `night-shift/` 文件夹放进你的仓库根目录，并提交 git
+#### 第 1 步：把 `night-shift/` 文件夹放进你的仓库根目录，并提交 git
 
 约束层和任务卡需要版本化（任务卡签字、流转、报告都该有 git 历史）。如果多个仓库共用一套约束，也可以只放一份在共享位置，让适配器里的路径指向它。
 
-### 第 2 步：按你用的 agent，拷一个适配器
+#### 第 2 步：按你用的 agent，拷一个适配器
 
 | 你的工具 | 拷哪个文件 | 拷到哪里 |
 |---|---|---|
@@ -110,13 +243,13 @@ night-shift/
 
 适配器内容极少——它们只是告诉 agent："执行前先读 `night-shift/` 下的约束文件"。**所有规则改动只改约束层 md，不用动适配器。**
 
-### 第 3 步：开始跑流程
+#### 第 3 步：开始跑流程
 
 1. **白天**：跟 agent 说"用 spec-grill 澄清这个需求"——有文档走 red-team 挑刺，没文档走追问；讨论出技术方案后生成任务卡，你确认签字（`status: approved`）放进 `queue/`
 2. **夜间**：触发 night-runner（手动一句"跑夜间队列"，或配 cron/定时任务），它自动调度、并行执行、写报告
 3. **次日早晨**：看 `reports/` 晨间报告 → 逐任务看分支 diff → 合并 / 打回（打回的任务重新走澄清）
 
-## 设计决策摘要
+### 设计决策摘要
 
 | 决策点 | 结论 |
 |---|---|
@@ -124,4 +257,3 @@ night-shift/
 | 并行冲突 | conflict_scope 静态分组：重叠串行、不重叠并行 |
 | 夜间失败 | fail-fast：停下来写报告，绝不瞎试烧 token |
 | 产出方式 | 全部走分支，绝不直接落主干，合并发生在白天人工 review 后 |
-
