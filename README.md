@@ -50,7 +50,9 @@ night-shift/
 ├── TRIGGER.md           # Overnight auto-trigger: schedule registration & parameters
 ├── night-shift.config.json  # Trigger config: on/off / time window / parallelism / agent command
 ├── tools/
-│   └── night_trigger.py # Cross-platform trigger (--check / --run / --install)
+│   ├── night_trigger.py # Cross-platform trigger (--check / --run / --install)
+│   ├── jev_gate.py      # Daytime tool: task-card DoR pre-scoring via TypeSafe Jev (see below)
+│   └── tests/jev_gate_fixtures/  # jev_gate red-team replay corpus (7 sample cards)
 ├── CONTRACT.md          # [Protocol] Overnight execution contract: signed cards only, no improv, fail-fast
 ├── GUARDRAILS.md        # [Protocol] Safety boundaries: no prod / secrets / external side effects
 ├── BUDGET.md            # [Protocol] Budget: token / duration / retry caps and overflow handling
@@ -128,6 +130,21 @@ Adapter content is tiny — they just tell the agent: "read the constraint files
 | Overnight failure | fail-fast: stop and write a report, never burn tokens on guesswork |
 | Output | Everything lands on branches, never directly on main; merges happen after human review in the daytime |
 
+### Daytime Tool: jev_gate.py (Jev DoR Pre-Scoring)
+
+An optional spec-grill assistant: sends the task card to TypeSafe Jev (the System One decision model), which scores all six DoR dimensions with calibrated confidence plus one gate question ("does this card contain a fatal flaw that would fail overnight execution?"). Low-confidence dimensions tell you exactly where to dig deeper during clarification.
+
+```bash
+python night-shift/tools/jev_gate.py score <card>            # single card (JSON)
+python night-shift/tools/jev_gate.py replay <dir> --out r.md # batch replay (MD+JSON report)
+python night-shift/tools/jev_gate.py selftest                # 12 offline self-tests (no network)
+```
+
+- **Zero dependencies**: plain stdlib urllib, Python 3.8+; API key via `TYPESAFE_API_KEY` (or `TYPESAFE_API_KEY_FILE` pointing to a key file outside the repo)
+- **Boundary** (see GUARDRAILS section 5): sends only task-card text, scans for secret-shaped strings before sending, degrades silently on failure; **pre-scoring is advisory only — it never replaces human sign-off**
+- **Validation** (see `reports/2026-09-20/`): 3 historical cards replayed with zero false kills (89.5–95.5, all actually done); 7 red-team samples 7/7 as expected — 5 defective cards all blocked below 80, the secret-leak card refused locally before any network call
+- Known edge case: single-dimension flaws (e.g. `conflict_scope: **`) separate less sharply (75.6); such statically detectable patterns should keep deterministic rule-based blocking
+
 ---
 
 ## 中文
@@ -180,7 +197,9 @@ night-shift/
 ├── TRIGGER.md           # 夜间自动触发：定时注册与参数说明
 ├── night-shift.config.json  # 触发配置：开关/时间窗/并行度/agent命令
 ├── tools/
-│   └── night_trigger.py # 跨平台触发器（--check/--run/--install）
+│   ├── night_trigger.py # 跨平台触发器（--check/--run/--install）
+│   ├── jev_gate.py      # 白天工具：任务卡 DoR 预评分（TypeSafe Jev，见下文）
+│   └── tests/jev_gate_fixtures/  # jev_gate 红队回放语料（7 张样本卡）
 ├── CONTRACT.md          # 【协议层】夜间执行契约：只跑签字卡、不即兴、失败即停
 ├── GUARDRAILS.md        # 【协议层】安全边界：禁动生产/密钥/外部副作用
 ├── BUDGET.md            # 【协议层】预算：token/时长/重试上限与超额处置
@@ -257,3 +276,18 @@ night-shift/
 | 并行冲突 | conflict_scope 静态分组：重叠串行、不重叠并行 |
 | 夜间失败 | fail-fast：停下来写报告，绝不瞎试烧 token |
 | 产出方式 | 全部走分支，绝不直接落主干，合并发生在白天人工 review 后 |
+
+### 白天工具：jev_gate.py（Jev 准入预评分）
+
+spec-grill 阶段可选的辅助工具：把任务卡发给 TypeSafe Jev（System One 决策模型），对 DoR 六维逐维打校准分 + 一个总闸判断（"该卡存在会导致夜间执行失败的重大缺陷吗"），低置信度维度提示 grill 重点深挖。
+
+```bash
+python night-shift/tools/jev_gate.py score <卡路径>          # 单卡评分（JSON）
+python night-shift/tools/jev_gate.py replay <目录> --out r.md # 批量回放（MD+JSON 报告）
+python night-shift/tools/jev_gate.py selftest                 # 12 项离线自测（不联网）
+```
+
+- **零依赖**：纯标准库 urllib 直调，Python 3.8+；密钥经 `TYPESAFE_API_KEY`（或 `TYPESAFE_API_KEY_FILE` 指向仓库外密钥文件）提供
+- **边界**（见 GUARDRAILS 第五节）：只发任务卡文本，发送前密钥特征扫描，失败静默降级；**预评分仅为建议，不替代人类签字**
+- **验证结论**（见 `reports/2026-09-20/`）：3 张历史卡回放无误杀（89.5~95.5 分，与实际 done 一致）；7 张红队样本 7/7 命中——5 张缺陷卡全部 <80 被拦、密钥卡本地拒发
+- 已知边界 case：仅 scope 失控的单维度硬伤分离度较小（75.6 分），此类可静态检测的模式建议保留确定性规则拦截
