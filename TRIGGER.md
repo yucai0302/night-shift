@@ -17,17 +17,41 @@
 
 `night-shift.config.json`：
 
-| 参数 | 说明 | 默认 |
-|---|---|---|
-| `enabled` | 夜间跑总开关（false 则到点也不执行） | true |
-| `window_start` | 夜窗口开始时间（定时任务也按它注册） | "22:00" |
-| `window_end` | 夜窗口结束时间（支持跨零点） | "07:00" |
-| `queue_freeze_time` | queue 冻结时间（确定今夜 base commit） | "18:00" |
-| `max_parallel` | 最大并行任务数（传给调度参考） | 4 |
-| `agent_command` | 实际执行的命令，换 agent 改这里（claude / codex / cursor-agent 等 CLI） | claude -p "..." |
-| `dry_run` | true 时只打印不执行，用于验证配置 | false |
+| 参数 | 必填 | 说明 | 默认 |
+|---|---|---|---|
+| `enabled` | 是 | 夜间跑总开关（false 则到点也不执行） | true |
+| `window_start` | 是 | 夜窗口开始时间（定时任务也按它注册） | "22:00" |
+| `window_end` | 是 | 夜窗口结束时间（支持跨零点） | "07:00" |
+| `queue_freeze_time` | 是 | queue 冻结时间（确定今夜 base commit） | "18:00" |
+| `max_parallel` | 是 | 最大并行任务数（传给调度参考），须为大于 0 的整数 | 4 |
+| `agent_command` | 是 | 实际执行的命令，换 agent 改这里（claude / codex / cursor-agent 等 CLI） | claude -p "..." |
+| `dry_run` | 否 | true 时只打印不执行，用于验证配置 | false |
 
-时间均按**本机本地时间**解释。
+时间均按**本机本地时间**解释，格式为 `"HH:MM"`（小时 0~23、分钟 0~59）；历史宽松写法如 `"22:0"` 仍兼容。
+
+## 配置报错与退出码
+
+脚本在加载配置时会**一次性**校验必填字段、类型与时间格式。所有配置问题都以统一格式输出到 stderr，**不会打印 traceback**，便于定时任务日志排查：
+
+```text
+[config] 缺少必填字段：window_start、window_end
+[config] max_parallel 必须是大于 0 的整数，当前为 "4"
+配置文件：/path/to/night-shift.config.json
+请对照 TRIGGER.md 配置表的「必填」列与取值说明修正后重试
+```
+
+- 多个问题会一次报全，每行一条 `[config] ...`。
+- 第二行始终是配置文件的**绝对路径**，即使通过 `--config` 传入相对路径也一样。
+- 覆盖的问题：文件不存在、JSON 解析失败（含行列号）、顶层缺 `night_run`、缺必填字段、类型/取值不合法、时间格式非法。
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 正常（含 `enabled=false`、不在夜窗口、`dry_run` 跳过） |
+| 2 | 配置错误：文件不存在、JSON 非法、缺必填字段、类型或时间格式不合法 |
+| 1 | 未预期异常（Python 抛出非配置类异常） |
+| 其他 | `--run` 实际执行时原样透传 `agent_command` 子进程的退出码 |
+
+`--uninstall` 不读取配置，因此配置文件缺失或损坏时也能正常执行。
 
 ## 常用命令
 
